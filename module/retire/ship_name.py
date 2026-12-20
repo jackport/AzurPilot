@@ -64,6 +64,21 @@ class ShipNameMatcher:
         candidates = self.normalized_names.get(self._normalize(raw), set())
         return next(iter(candidates)) if len(candidates) == 1 else None
 
+    @classmethod
+    def _prefix_key(cls, name: str) -> str:
+        """移除空白和标点并统一大小写，用于配置简称的唯一前缀比对。"""
+        return "".join(char for char in cls._normalize(name) if char.isalnum())
+
+    def canonical(self, value: str) -> str:
+        """解析用户配置的舰名：精确匹配优先，否则只唯一补全无标点前缀。"""
+        raw = str(value).strip()
+        exact = self.exact(raw)
+        if exact is not None:
+            return exact
+        key = self._prefix_key(raw)
+        candidates = [name for name in self.names if key and self._prefix_key(name).startswith(key)]
+        return candidates[0] if len(candidates) == 1 else raw
+
     def resolve(self, value: str) -> Tuple[str, str]:
         """返回名称与依据；省略号必须是游戏明确显示的尾部截断标记。"""
         raw = str(value).strip()

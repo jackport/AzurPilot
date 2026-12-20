@@ -79,6 +79,33 @@ class CandidateSelectionTest(unittest.TestCase):
         self.assertEqual(['z26', 'Z20', 'Z26', 'z20', 'z26x', '格里芬'],
                          instance.get_name_search_ships('FlagshipShipNames'))
 
+    def test_vanguard_name_alias_expands_unique_prefix_and_preserves_order(self):
+        value = ' 史蒂芬 \n史蒂芬·波特\n z26 \nZ26\n史蒂芬\n天津风\n'
+        for task in TASKS:
+            with self.subTest(task=task.__name__):
+                instance = runner(task, GemsFarming_VanguardShipNames=value,
+                                  GemsFarming_FlagshipShipNames=value)
+                self.assertEqual(['史蒂芬·波特', 'Z26', '天津风'],
+                                 instance.get_name_search_ships('VanguardShipNames'))
+                self.assertEqual(['史蒂芬', '史蒂芬·波特', 'z26', 'Z26', '天津风'],
+                                 instance.get_name_search_ships('FlagshipShipNames'))
+
+    def test_vanguard_alias_rejects_ambiguous_or_missing_and_continues_next_name(self):
+        instance = runner(GemsFarming, GemsFarming_VanguardShipNames='松\n未知舰名\n史蒂芬\n')
+        names = instance.get_name_search_ships('VanguardShipNames')
+        self.assertEqual(['松', '未知舰名', '史蒂芬·波特'], names)
+        instance.dock_search_name = Mock(return_value=True)
+        instance.dock_search_close = Mock()
+        scanner = Mock()
+        candidates = [Ship(button=SimpleNamespace(area=tuple(map(int, CARD_GRIDS[(0, 0)].area))))]
+        scanner.scan.return_value = candidates
+        with patch('module.retire.scanner.FleetNameScanner') as name_scanner:
+            name_scanner.return_value.scan.side_effect = [['松风', '松鲷'], ['天津风'], ['史蒂芬·波特']]
+            found = instance.find_name_search_candidates(scanner, names)
+        self.assertEqual(candidates, found)
+        self.assertEqual([call('松', verify_input=True), call('未知舰名', verify_input=True),
+                          call('史蒂芬·波特', verify_input=True)], instance.dock_search_name.call_args_list)
+
     def test_dd_name_search_verifies_and_selects_only_the_configured_ship(self):
         for task, module in ((GemsFarming, gems_farming), (Ambush11, ambush_1_1)):
             for configured in ('z26', 'Z26', 'z20', 'Z20'):

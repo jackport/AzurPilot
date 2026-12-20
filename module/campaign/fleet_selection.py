@@ -308,9 +308,9 @@ class FleetSelectionMixin:
         value = getattr(self.config, f'GemsFarming_{argument}', '') or ''
         names = [line.strip() for line in value.splitlines() if line.strip()]
         if argument == 'VanguardShipNames':
-            # 搜索输入和候选复核都使用本服标准舰名；未知名保留原文。
+            # 搜索输入和候选复核都使用本服标准舰名；简称仅唯一前缀补全，未知名保留原文。
             matcher = ShipNameMatcher(self.config.SERVER)
-            names = [matcher.exact(name) or name for name in names]
+            names = [matcher.canonical(name) for name in names]
         return list(dict.fromkeys(names))
 
     def find_name_search_candidates(self, scanner, names):

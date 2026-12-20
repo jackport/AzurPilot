@@ -63,6 +63,7 @@ class ShipNameTests(unittest.TestCase):
             self.assertEqual(data[language], sorted(set(data[language])))
             self.assertFalse(any('{namecode:' in name for name in data[language]))
         self.assertIsNone(ShipNameMatcher('en').exact('胜利·META'))
+        self.assertEqual(ShipNameMatcher('en').canonical('史蒂芬'), '史蒂芬')
 
     def test_invalid_catalog_keeps_raw_without_cross_language_fallback(self):
         for content in ('bad json', '{}', '{"cn": [1]}', '{"en": ["Victory"]}'):
@@ -115,6 +116,19 @@ class ShipNameTests(unittest.TestCase):
         matcher = self.matcher(['A B', 'Ab'])
         self.assertIsNone(matcher.exact('a b'))
         self.assertEqual(matcher.correct('a b'), 'a b')
+
+    def test_configured_alias_requires_unique_prefix_and_keeps_raw_otherwise(self):
+        matcher = self.matcher(['史蒂芬·波特', '文琴佐·焦贝蒂', '热心', '热心.改',
+                                'U-556', 'U-556·META', 'Z26'])
+        for raw, expected in [('史蒂芬', '史蒂芬·波特'), (' 史蒂芬 ', '史蒂芬·波特'),
+                              ('文琴佐·焦', '文琴佐·焦贝蒂'), ('文琴佐 焦贝蒂', '文琴佐·焦贝蒂'),
+                              ('史蒂芬·波特', '史蒂芬·波特'), ('z26', 'Z26'),
+                              ('热心', '热心'), ('热心.改', '热心.改')]:
+            self.assertEqual(matcher.canonical(raw), expected)
+        for raw in ('未知', 'U-55', 'U556', 'A B'):
+            self.assertEqual(matcher.canonical(raw), raw)
+        # 用户配置解析不能放宽共享 OCR 纠错入口。
+        self.assertEqual(matcher.correct('史蒂芬'), '史蒂芬')
 
     def test_generator_resolves_references_and_excludes_regular_skins(self):
         with tempfile.TemporaryDirectory() as directory:
