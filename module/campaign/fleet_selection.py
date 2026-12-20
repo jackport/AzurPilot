@@ -1,5 +1,6 @@
 """低耗战役共用的选船与舰队交互，任务等级策略由调用方保留。"""
 
+from module.base.error_log import save_error_log as save_error_snapshot
 from module.equipment.assets import (
     FLEET_DETAIL_ENTER,
     FLEET_DETAIL_ENTER_FLAGSHIP,
@@ -177,6 +178,16 @@ class FleetSelectionMixin:
             logger.error(f'[战役-选船] {label}更换未完成：{exc or "无法确认舰队状态"}')
             logger.warning('已停用当前任务，请检查连接、舰队和装备后手动启用，避免自动重试未完成的换船。')
             self.config.Scheduler_Enable = False
+            try:
+                # 停用后由 alas 调度器结束当前任务，不会进入 save_error_log 分支，需在这里保留现场。
+                save_error_snapshot(
+                    self.config,
+                    getattr(self.config, 'config_name', None),
+                    device=self.__dict__.get('device'),
+                    logger=logger,
+                )
+            except Exception as save_error:
+                logger.warning(f'[战役-选船] 保存换船失败现场失败: {save_error}')
             self.config.task_stop()
         finally:
             self.last_code = None

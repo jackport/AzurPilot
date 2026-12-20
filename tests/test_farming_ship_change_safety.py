@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
+from module.campaign import fleet_selection
 from module.campaign.gems_farming import GemsEmotion, GemsFarming
 from module.campaign.run import CampaignRun
 from module.config.config import TaskEnd
@@ -243,6 +244,58 @@ class ShipChangeSafetyTests(unittest.TestCase):
             self.assertFalse(instance.config.Scheduler_Enable)
             instance.flagship_change_execute.assert_not_called()
             self.assertIsNone(instance.last_code)
+
+    def test_ship_change_failure_saves_evidence_before_task_stop(self):
+        for task in TASKS:
+            for position in ('flagship', 'vanguard'):
+                with self.subTest(task=task.__name__, position=position):
+                    instance = runner(task, GemsFarming_ChangeFlagship='ship_equip',
+                                      GemsFarming_ChangeVanguard='ship_equip')
+                    instance.hard_mode_override()
+                    instance.config.config_name = 'test'
+                    instance.config.Scheduler_Enable = True
+                    events = Mock()
+                    instance.config.task_stop = events.task_stop
+                    events.task_stop.side_effect = TaskEnd
+                    instance._fleet_detail_enter = Mock(side_effect=GameStuckError('测试卡死'))
+                    with patch('module.campaign.fleet_selection.save_error_snapshot',
+                               events.save_error_snapshot) as save:
+                        with self.assertRaises(TaskEnd):
+                            getattr(instance, position + '_change')()
+                    self.assertEqual(['save_error_snapshot', 'task_stop'],
+                                     [item[0] for item in events.mock_calls])
+                    self.assertFalse(instance.config.Scheduler_Enable)
+                    save.assert_called_once_with(
+                        instance.config, 'test', device=instance.device, logger=fleet_selection.logger)
+
+    def test_ship_change_evidence_save_failure_still_disables_and_stops(self):
+        instance = runner(GemsFarming, GemsFarming_ChangeFlagship='ship_equip')
+        instance.hard_mode_override()
+        instance.config.config_name = 'test'
+        instance.config.Scheduler_Enable = True
+        instance.config.task_stop = Mock(side_effect=TaskEnd)
+        instance._fleet_detail_enter = Mock(side_effect=GameTooManyClickError('测试连点'))
+        with patch('module.campaign.fleet_selection.save_error_snapshot',
+                   side_effect=OSError('磁盘已满')) as save, \
+                patch.object(fleet_selection, 'logger') as log:
+            with self.assertRaises(TaskEnd):
+                instance.flagship_change()
+        save.assert_called_once()
+        self.assertFalse(instance.config.Scheduler_Enable)
+        instance.config.task_stop.assert_called_once_with()
+        log.warning.assert_any_call('[战役-选船] 保存换船失败现场失败: 磁盘已满')
+
+    def test_successful_ship_change_does_not_save_error_evidence(self):
+        instance = runner(GemsFarming, GemsFarming_ChangeFlagship='ship_equip')
+        instance.hard_mode_override()
+        trace = Mock()
+        for method in ('_fleet_detail_enter', '_ship_detail_enter', 'clear_all_equip',
+                       '_fleet_back', 'apply_equip_code', 'flagship_change_execute'):
+            setattr(instance, method, getattr(trace, method))
+        trace.flagship_change_execute.return_value = True
+        with patch('module.campaign.fleet_selection.save_error_snapshot') as save:
+            self.assertTrue(instance.flagship_change())
+        save.assert_not_called()
 
     def test_disabled_flagship_change_does_not_consume_initial_check(self):
         instance = runner(GemsFarming, GemsFarming_ChangeFlagship='disabled', StopCondition_RunCount=0)

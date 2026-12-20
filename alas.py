@@ -1787,58 +1787,13 @@ class AzurLaneAutoScript:
         Returns:
             int: 处理的现场目录数量。
         """
-        from module.base import archive
-
-        days = archive.read_days(
-            self.config, 'Error_SaveErrorRetentionDays', default=0)
-        if days <= 0 or not os.path.isdir(folder_path):
-            return 0
-
-        now = time.time()
-        deadline = days * 86400
-        expired = []
-        try:
-            names = os.listdir(folder_path)
-        except OSError as e:
-            logger.warning(f'[AzurPilot] 读取错误日志目录失败 {folder_path}: {e}，本次跳过清理')
-            return 0
-        for name in names:
-            if name == 'bak':
-                continue
-            folder = os.path.join(folder_path, name)
-            if not os.path.isdir(folder):
-                continue
-            try:
-                older = now - os.path.getmtime(folder) >= deadline
-            except OSError:
-                continue
-            if older:
-                expired.append(folder)
-
-        if not expired:
-            return 0
-
-        method = archive.read_method(
-            self.config, 'Error_SaveErrorBackUpMethod', default='zip')
-        zip_method = archive.read_zip_method(
-            self.config, 'Error_SaveErrorZipMethod', default='zip')
-        handled = archive.expire(
-            expired, os.path.join(folder_path, 'bak'), method, zip_method,
-            self.config_name)
-
-        if handled:
-            logger.info(
-                f'[AzurPilot] 已处理 {handled} 个超过 {days} 天的错误日志'
-                f'（{method}），备份目录 log/error/{self.config_name}/bak')
-        return handled
+        from module.base.error_log import cleanup_error_logs
+        return cleanup_error_logs(self.config, self.config_name, folder_path, logger)
 
     def _log_source_watermark(self, cached=False):
         """来源标记始终启用；导入或线程启动失败均不影响原流程。"""
-        try:
-            from module.base.log_watermark import start_log_watermark
-            start_log_watermark(cached=cached)
-        except Exception:
-            logger.debug('[来源水印] 无法启动，已跳过')
+        from module.base.error_log import log_source_watermark
+        log_source_watermark(logger, cached=cached)
 
     def save_error_log(self):
         """
@@ -1846,69 +1801,15 @@ class AzurLaneAutoScript:
 
         同时触发 LLM 错误分析（如果启用）。
         """
-        import pathlib
-        from module.base.utils import save_image
-        from module.handler.sensitive_info import (handle_sensitive_image,
-                                                   handle_sensitive_logs)
-
-        initial_log_file = getattr(logger, 'log_file', None)
-        # LLM 错误分析放在最前面，避免后续截图保存时二次崩溃导致分析未执行
-        try:
-            if hasattr(self, 'config') and getattr(self.config, 'Error_LlmAnalysis', False):
-                from module.llm import analyze_exception
-                import sys
-                _, exc_value, _ = sys.exc_info()
-                if exc_value is not None:
-                    analyze_exception(self.config, exc_value)
-        except Exception as e:
-            logger.exception_context(
-                title='LLM 错误分析失败',
-                exc=e,
-                impact='不影响任务恢复，但本次错误不会生成 LLM 分析结果。',
-                action='检查 LLM API 配置、网络和配额；直接根据错误现场排查。',
-                level=30,
-            )
-
-        if getattr(self.config, 'Error_SaveError', False):
-            config_folder = pathlib.Path(f"./log/error/{self.config_name}")
-            folder = config_folder.joinpath(str(int(time.time() * 1000)))
-            folder.mkdir(parents=True, exist_ok=True)
-            self._log_source_watermark(cached=True)
-            logger.warning(f'[AzurPilot] 保存错误日志: {folder}')
-
-            try:
-                # 只在已经初始化了设备时才尝试保存截图，避免按需初始化时二次崩溃
-                if 'device' in self.__dict__:
-                    for data in self.device.screenshot_deque:
-                        image_time = datetime.strftime(data['time'], '%Y-%m-%d_%H-%M-%S-%f')
-                        image = handle_sensitive_image(data['image'])
-                        save_image(image, f'{folder}/{image_time}.png')
-            except Exception as e:
-                logger.error(f"[AzurPilot] 保存错误截图失败: {e}")
-
-            try:
-                active_log_file = logger.log_file
-                with open(active_log_file, 'r', encoding='utf-8') as f:
-                    lines = f.readlines()
-                if initial_log_file and initial_log_file != active_log_file:
-                    # 保存期间轮转时，触发归档的异常可能仍在前一个文件。
-                    try:
-                        with open(initial_log_file, 'r', encoding='utf-8') as f:
-                            lines = f.readlines() + lines
-                    except (OSError, UnicodeError) as e:
-                        logger.warning(f'[AzurPilot] 无法读取轮转前的日志，继续保存当前日志: {e}')
-                start = 0
-                for index, line in enumerate(lines):
-                    line = line.strip(' \r\t\n')
-                    if re.match('^═{15,}$', line):
-                        start = max(0, index - 2)
-                lines = handle_sensitive_logs(lines[start:])
-                with open(f'{folder}/log.txt', 'w', encoding='utf-8') as f:
-                    f.writelines(lines)
-            except Exception as e:
-                logger.error(f"[AzurPilot] 保存错误日志失败: {e}")
-                
-            self.cleanup_error_logs(config_folder)
+        from module.base.error_log import save_error_log
+        save_error_log(
+            self.config,
+            self.config_name,
+            device=self.__dict__.get('device'),
+            logger=logger,
+            source_watermark=self._log_source_watermark,
+            cleanup=self.cleanup_error_logs,
+        )
 
     def restart(self):
         """执行游戏客户端重启任务。"""
